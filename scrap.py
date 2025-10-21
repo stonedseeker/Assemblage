@@ -7,12 +7,9 @@ APP_ID = "in.swiggy.android"
 # Updated file name to be specific to the date range
 RAW_DATA_FILE = "swiggy_reviews_2024-06.json"
 
-# --- MODIFIED SECTION ---
 # Define the fixed, target date range
-# We use timezone.utc to compare correctly with the scraper's output
 START_DATE = datetime(2025, 9, 1)
 TARGET_DATE = datetime(2025, 9, 30)
-# --- END OF MODIFIED SECTION ---
 
 def scrape_and_save_reviews(start_date: datetime, target_date: datetime):
     """
