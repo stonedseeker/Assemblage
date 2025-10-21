@@ -1,0 +1,12 @@
+sentence-transformers
+cython
+hdbscan
+scikit-learn
+numpy
+keybert
+pandas
+polars
+openai
+python-dotenv
+dotenv
+tqdm

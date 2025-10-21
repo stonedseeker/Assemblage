@@ -1,0 +1,5 @@
+.env
+__pycache__
+*db
+data/raw/swiggy_reviews_2025-09.json
+swiggy_reviews_2025-09.json
