@@ -1,6 +1,9 @@
 # Assemblage
 
+
 A production-grade agentic AI system for analyzing app store reviews and generating actionable trend reports. Built for automated topic discovery, intelligent deduplication, and time-series analysis of customer feedback.
+
+[Google Drive link of recording](https://drive.google.com/file/d/1zhxXwvVF_p2QBx4pdv_-_-qOm7_Xf9J3/view?usp=sharing)
 
 ## Overview
 Assemblage processes thousands of app store reviews to identify trending issues, feature requests, and feedback patterns. The system employs a multi-agent architecture where specialized AI agents handle clustering, keyword extraction, topic naming, deduplication, and trend analysis.
