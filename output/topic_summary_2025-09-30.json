@@ -1,6 +1,6 @@
 {
   "total_topics": 7,
-  "generated_at": "2025-10-22T02:40:52.572883",
+  "generated_at": "2025-10-22T12:00:18.792915",
   "topics": [
     {
       "topic_id": 1,
@@ -40,7 +40,7 @@
     },
     {
       "topic_id": 4,
-      "topic_name": "Pricing Concerns",
+      "topic_name": "High Pricing Concerns",
       "keywords": [
         "high charges prices",
         "prices additional",
@@ -64,7 +64,7 @@
     },
     {
       "topic_id": 6,
-      "topic_name": "Customer Support Issues",
+      "topic_name": "Delivery Experience Issues",
       "keywords": [
         "app",
         "swiggy",
@@ -76,7 +76,7 @@
     },
     {
       "topic_id": 7,
-      "topic_name": "Positive Experience Feedback",
+      "topic_name": "Positive Feedback",
       "keywords": [
         "really nice excellent",
         "nice wow super",

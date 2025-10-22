@@ -99,11 +99,60 @@ class DatabaseManager:
     
   
     def insert_topic(self, topic_name: str, keywords: List[str], 
-                     embedding: np.ndarray) -> int:
-        """Insert new topic and return topic_id"""
+                 embedding: np.ndarray) -> int:
+        """
+        Insert new topic or return existing topic_id if name exists
+        
+        Args:
+            topic_name: Human-readable topic name
+            keywords: List of representative keywords
+            embedding: Topic centroid embedding
+            
+        Returns:
+            topic_id: Primary key (existing or newly created)
+        """
         cursor = self.conn.cursor()
         
-        # Convert embedding to bytes for storage
+        # Check for existing topic
+        cursor.execute("""
+            SELECT topic_id, keywords, embedding 
+            FROM topics 
+            WHERE topic_name = ? AND is_active = 1
+        """, (topic_name,))
+        
+        existing = cursor.fetchone()
+        
+        if existing:
+            existing_id = existing['topic_id']
+            existing_keywords = json.loads(existing['keywords'])
+            
+            print(f"   Topic '{topic_name}' already exists (ID: {existing_id})")
+            
+            # Check if keywords changed significantly
+            new_keywords_set = set(keywords)
+            existing_keywords_set = set(existing_keywords)
+            
+            overlap = len(new_keywords_set & existing_keywords_set)
+            total = len(new_keywords_set | existing_keywords_set)
+            similarity = overlap / total if total > 0 else 0
+            
+            if similarity < 0.5:
+                print(f"   Keywords changed significantly (similarity: {similarity:.2f}), updating")
+                
+                embedding_bytes = embedding.astype(np.float32).tobytes()
+                keywords_json = json.dumps(keywords)
+                
+                cursor.execute("""
+                    UPDATE topics 
+                    SET keywords = ?, embedding = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE topic_id = ?
+                """, (keywords_json, embedding_bytes, existing_id))
+                
+                self.conn.commit()
+            
+            return existing_id
+        
+        # Insert new topic
         embedding_bytes = embedding.astype(np.float32).tobytes()
         keywords_json = json.dumps(keywords)
         
@@ -113,8 +162,12 @@ class DatabaseManager:
         """, (topic_name, keywords_json, embedding_bytes))
         
         self.conn.commit()
-        return cursor.lastrowid
-    
+        new_id = cursor.lastrowid
+        
+        print(f"   Created new topic '{topic_name}' (ID: {new_id})")
+        
+        return new_id
+        
     def get_all_active_topics(self) -> List[Dict]:
         """Retrieve all active topics with embeddings"""
         cursor = self.conn.cursor()
@@ -136,9 +189,9 @@ class DatabaseManager:
             })
         
         return topics
-    
+        
     def merge_topics(self, source_id: int, target_id: int, 
-                     similarity_score: float, reason: str):
+                    similarity_score: float, reason: str):
         """Merge source topic into target topic"""
         cursor = self.conn.cursor()
         
@@ -159,7 +212,7 @@ class DatabaseManager:
         # Record merge
         cursor.execute("""
             INSERT INTO topic_merges (source_topic_id, target_topic_id, 
-                                     similarity_score, merge_reason)
+                                    similarity_score, merge_reason)
             VALUES (?, ?, ?, ?)
         """, (source_id, target_id, similarity_score, reason))
         
@@ -173,7 +226,7 @@ class DatabaseManager:
         """, (target_id, target_id))
         
         self.conn.commit()
-    
+        
   
     def cache_embedding(self, review_id: str, embedding: np.ndarray, 
                        content_hash: str):

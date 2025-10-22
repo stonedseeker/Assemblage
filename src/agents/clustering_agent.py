@@ -32,7 +32,7 @@ class ClusteringAgent:
             labels: Cluster assignment for each review (-1 = noise)
             probabilities: Cluster membership probabilities
         """
-        print(f"\n🔍 Discovering clusters from {len(embeddings)} reviews...")
+        print(f"\nDiscovering clusters from {len(embeddings)} reviews...")
         
         # Initialize HDBSCAN
         self.clusterer = HDBSCAN(

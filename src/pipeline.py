@@ -34,7 +34,7 @@ class ReviewAnalysisPipeline:
     3. Discover topic clusters
     4. Extract keywords and name topics
     5. Deduplicate similar topics
-    6. Map reviews to topics
+    6. Map reviews to topics 
     7. Generate trend report
     """
     
@@ -122,7 +122,7 @@ class ReviewAnalysisPipeline:
         print("\nSTAGE 6: Mapping reviews to consolidated topics...")
         self._map_reviews_to_topics(reviews_df, labels, topics, embeddings, centroids)
         
-        print("\n📊 STAGE 7: Generating trend analysis report...")
+        print("\nSTAGE 7: Generating trend analysis report...")
         report_path = self._generate_report(target_date)
         
         end_time = datetime.now()
@@ -131,7 +131,7 @@ class ReviewAnalysisPipeline:
         print("\n" + "=" * 70)
         print("PIPELINE COMPLETED SUCCESSFULLY!")
         print("=" * 70)
-        print(f"⏱Total execution time: {duration:.1f} seconds ({duration/60:.1f} minutes)")
+        print(f"Total execution time: {duration:.1f} seconds ({duration/60:.1f} minutes)")
         print(f"Database stats: {self.db.get_stats()}")
         print(f"Report saved to: {report_path}")
         print("=" * 70 + "\n")
@@ -203,51 +203,64 @@ class ReviewAnalysisPipeline:
     
     def _extract_and_name_topics(self, reviews_df, labels, probabilities, centroids):
         """Extract keywords and generate topic names"""
-        unique_labels = sorted(set(labels) - {-1})  # Exclude noise
+        unique_labels = sorted(set(labels) - {-1})
         
         topics_for_naming = []
         
-        print(f"📝 Processing {len(unique_labels)} clusters...")
+        print(f"Processing {len(unique_labels)} clusters...")
         
         for cluster_id in tqdm(unique_labels, desc="Extracting keywords"):
-            # Get reviews in this cluster
             cluster_mask = labels == cluster_id
             cluster_reviews = reviews_df[cluster_mask]['content_clean'].tolist()
             cluster_review_ids = reviews_df[cluster_mask]['review_id'].tolist()
             
-            # Extract keywords
             keywords = self.keyword_agent.extract_keywords_from_cluster(
                 cluster_reviews,
                 centroids[cluster_id]
             )
             
-            # Prepare data for naming
             topics_for_naming.append({
                 'cluster_id': cluster_id,
                 'keywords': keywords,
-                'sample_reviews': cluster_reviews[:5],  # Top 5 samples
+                'sample_reviews': cluster_reviews[:5],
                 'review_count': len(cluster_reviews),
                 'centroid': centroids[cluster_id]
             })
         
-        # Batch name all topics with LLM
+        stats = self.keyword_agent.get_statistics()
+        print(f"\nKeyword Extraction Statistics:")
+        print(f"   Total clusters: {stats['total_clusters']}")
+        print(f"   KeyBERT success: {stats['keybert_success']} ({stats['success_rate']*100:.1f}%)")
+        print(f"   KeyBERT failures: {stats['keybert_failures']}")
+        print(f"   Timeouts: {stats['timeout_count']}")
+        
         topic_names = self.naming_agent.batch_name_topics(topics_for_naming)
         
-        # Combine into topic objects and save to database
+        new_topics = 0
+        reused_topics = 0
+        
         topics = []
         for topic_data in topics_for_naming:
             cluster_id = topic_data['cluster_id']
             
-            # Get name from LLM or fallback to keywords
             topic_name = topic_names.get(
                 cluster_id, 
                 ' '.join(topic_data['keywords'][:3]).title()
             )
             
-            # Normalize name
             topic_name = self.preprocessor.normalize_topic_name(topic_name)
             
-            # Insert into database
+            # Check if topic exists before insert
+            existing_check = self.db.conn.execute(
+                "SELECT topic_id FROM topics WHERE topic_name = ? AND is_active = 1", 
+                (topic_name,)
+            ).fetchone()
+            
+            if existing_check:
+                reused_topics += 1
+            else:
+                new_topics += 1
+            
             topic_id = self.db.insert_topic(
                 topic_name=topic_name,
                 keywords=topic_data['keywords'],
@@ -263,22 +276,31 @@ class ReviewAnalysisPipeline:
                 'review_count': topic_data['review_count']
             })
         
-        print(f"✅ Created {len(topics)} topics")
+        print(f"\nCreated {len(topics)} topics ({new_topics} new, {reused_topics} reused)")
         
         return topics
     
     def _deduplicate_topics(self, topics, reviews_df, labels):
-        """Identify and merge duplicate topics"""
         if len(topics) < 2:
-            print("ℹ️  Only 1 topic, skipping deduplication")
+            print("Only 1 topic, skipping deduplication")
             return topics
         
-        # Build review-to-topic mapping for co-occurrence analysis
+        cluster_to_topic_before = {t['cluster_id']: t['topic_id'] for t in topics}
+        
+        existing_topics = self.db.get_all_active_topics()
+        
+        if existing_topics:
+            print(f"Found {len(existing_topics)} existing topics in database")
+            all_topics = existing_topics + topics
+            print(f"Checking {len(topics)} new topics against {len(existing_topics)} existing topics...")
+        else:
+            all_topics = topics
+            print("No existing topics in database")
+        
         review_topic_map = {}
         for idx, label in enumerate(labels):
-            if label != -1:  # Skip noise
+            if label != -1:
                 review_id = reviews_df.iloc[idx]['review_id']
-                # Find corresponding topic_id for this cluster
                 topic_id = next(
                     (t['topic_id'] for t in topics if t['cluster_id'] == label),
                     None
@@ -286,62 +308,131 @@ class ReviewAnalysisPipeline:
                 if topic_id:
                     review_topic_map[review_id] = topic_id
         
-        # Find duplicates
         merge_decisions = self.deduplication_agent.find_duplicate_topics(
-            topics, review_topic_map
+            all_topics,
+            review_topic_map
         )
         
-        # Execute merges
+        existing_topic_ids = {t['topic_id'] for t in existing_topics}
+        new_topic_ids = {t['topic_id'] for t in topics}
+        
+        filtered_merges = []
+        for source_id, target_id, score in merge_decisions:
+            if source_id in existing_topic_ids and target_id in existing_topic_ids:
+                continue
+            
+            if source_id == target_id:
+                continue
+            
+            filtered_merges.append((source_id, target_id, score))
+        
+        merge_decisions = filtered_merges
+        
+        topic_id_mapping = {}
+        
         if merge_decisions:
             print(f"\n🔧 Executing {len(merge_decisions)} topic merges...")
             
             for source_id, target_id, score in merge_decisions:
-                # Find topic names for logging
-                source_topic = next(t for t in topics if t['topic_id'] == source_id)
-                target_topic = next(t for t in topics if t['topic_id'] == target_id)
+                source_topic = next(t for t in all_topics if t['topic_id'] == source_id)
+                target_topic = next(t for t in all_topics if t['topic_id'] == target_id)
                 
-                print(f"   Merging: '{source_topic['topic_name']}' → '{target_topic['topic_name']}' (score: {score:.3f})")
+                print(f"    Merging: '{source_topic['topic_name']}' → '{target_topic['topic_name']}' (score: {score:.3f})")
                 
-                # Execute merge in database
                 self.db.merge_topics(
                     source_id=source_id,
                     target_id=target_id,
                     similarity_score=score,
                     reason=f"Multi-factor similarity: {score:.3f}"
                 )
+                
+                topic_id_mapping[source_id] = target_id
             
-            # Reload active topics from database
-            topics = self.db.get_all_active_topics()
-            print(f"✅ Consolidated to {len(topics)} active topics")
+            topics_from_db = self.db.get_all_active_topics()
+            print(f"Consolidated to {len(topics_from_db)} active topics")
         else:
-            print("ℹ️  No duplicates found")
+            print("No duplicates found")
+            topics_from_db = self.db.get_all_active_topics()
+            topic_id_mapping = {}
         
-        return topics
+        cluster_to_topic_after = {}
+        
+        for cluster_id, original_topic_id in cluster_to_topic_before.items():
+            final_topic_id = original_topic_id
+            
+            while final_topic_id in topic_id_mapping:
+                final_topic_id = topic_id_mapping[final_topic_id]
+            
+            cluster_to_topic_after[cluster_id] = final_topic_id
+        
+        for topic in topics_from_db:
+            topic['cluster_id'] = None
+            
+            for cluster_id, topic_id in cluster_to_topic_after.items():
+                if topic_id == topic['topic_id']:
+                    topic['cluster_id'] = cluster_id
+                    break
+        
+        return topics_from_db
+
     
     def _map_reviews_to_topics(self, reviews_df, labels, topics, embeddings, centroids):
-        """Map each review to its final consolidated topic"""
         mappings = []
         
-        # Create cluster_id to topic_id mapping
-        cluster_to_topic = {t['cluster_id']: t['topic_id'] for t in topics}
+        cluster_to_topic = {}
         
-        print(f"🗺️  Mapping {len(reviews_df)} reviews to topics...")
+        for t in topics:
+            if 'cluster_id' in t and t['cluster_id'] is not None:
+                cluster_to_topic[t['cluster_id']] = t['topic_id']
         
-        for idx, row in tqdm(reviews_df.iterrows(), total=len(reviews_df), 
+        if not cluster_to_topic:
+            print("No cluster_id mappings found, rebuilding from HDBSCAN labels...")
+            
+            unique_labels = sorted(set(labels) - {-1})
+            
+            for cluster_id in unique_labels:
+                cluster_mask = labels == cluster_id
+                cluster_embeddings = embeddings[cluster_mask]
+                cluster_centroid = cluster_embeddings.mean(axis=0)
+                cluster_centroid = cluster_centroid / np.linalg.norm(cluster_centroid)
+                
+                best_similarity = -1
+                best_topic_id = None
+                
+                for topic in topics:
+                    similarity = float(np.dot(cluster_centroid, topic['embedding']))
+                    if similarity > best_similarity:
+                        best_similarity = similarity
+                        best_topic_id = topic['topic_id']
+                
+                if best_topic_id:
+                    cluster_to_topic[cluster_id] = best_topic_id
+                    print(f"    Cluster {cluster_id} -> Topic {best_topic_id} (similarity: {best_similarity:.3f})")
+        
+        print(f"Mapping {len(reviews_df)} reviews to topics...")
+        
+        for idx, row in tqdm(reviews_df.iterrows(), total=len(reviews_df),
                             desc="Mapping reviews"):
             label = labels[idx]
             
             if label == -1:
-                # Noise point - assign to nearest topic
                 embedding = embeddings[idx]
-                cluster_id, confidence = self.clustering_agent.assign_to_nearest_cluster(
-                    embedding, centroids
-                )
-                topic_id = cluster_to_topic.get(cluster_id)
+                
+                best_similarity = -1
+                best_topic_id = None
+                
+                for topic in topics:
+                    similarity = float(np.dot(embedding, topic['embedding']))
+                    if similarity > best_similarity:
+                        best_similarity = similarity
+                        best_topic_id = topic['topic_id']
+                
+                topic_id = best_topic_id
+                confidence = best_similarity
+                
             else:
-                # Already clustered
                 topic_id = cluster_to_topic.get(label)
-                confidence = 1.0  # High confidence for clustered points
+                confidence = 1.0
             
             if topic_id:
                 mappings.append((
@@ -351,9 +442,8 @@ class ReviewAnalysisPipeline:
                     row['date']
                 ))
         
-        # Batch insert mappings
         self.db.batch_map_reviews(mappings)
-        print(f"✅ Mapped {len(mappings)} reviews to topics")
+        print(f"Mapped {len(mappings)} reviews to topics")
     
     def _generate_report(self, target_date: str):
         """Generate final trend analysis report"""

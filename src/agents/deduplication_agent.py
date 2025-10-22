@@ -50,7 +50,7 @@ class DeduplicationAgent:
         Returns:
             List of (source_id, target_id, score) tuples to merge
         """
-        print(f"\n🔍 Analyzing {len(topics)} topics for duplicates...")
+        print(f"\nAnalyzing {len(topics)} topics for duplicates...")
         
         if len(topics) < 2:
             return []
@@ -60,7 +60,7 @@ class DeduplicationAgent:
         
         # Step 1: Find merge candidates using embedding similarity
         candidates = self._find_embedding_candidates(topics)
-        print(f"📊 Found {len(candidates)} candidate pairs (embedding similarity > {self.embedding_threshold})")
+        print(f"Found {len(candidates)} candidate pairs (embedding similarity > {self.embedding_threshold})")
         
         if not candidates:
             return []
