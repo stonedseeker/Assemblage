@@ -39,3 +39,6 @@ The pipeline consists of seven sequential stages:
 - Keyword Extraction: KeyBERT with c-TF-IDF fallback
 - Topic Naming: OpenAI GPT-4o-mini (batch processing)
 - Storage: SQLite with indexed queries and embedding cache
+
+## Code Exerpt 
+![alt text](https://github.com/stonedseeker/Assemblage/blob/main/code_run.png?raw=true)
