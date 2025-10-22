@@ -40,5 +40,5 @@ The pipeline consists of seven sequential stages:
 - Topic Naming: OpenAI GPT-4o-mini (batch processing)
 - Storage: SQLite with indexed queries and embedding cache
 
-## Code Exerpt 
+## Code Excerpt 
 ![alt text](https://github.com/stonedseeker/Assemblage/blob/main/code_run.png?raw=true)
