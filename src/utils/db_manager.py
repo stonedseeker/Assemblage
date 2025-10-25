@@ -228,6 +228,20 @@ class DatabaseManager:
         self.conn.commit()
         
   
+    
+    def update_topic_keywords(self, topic_id, new_keywords):
+        """Update keywords for an existing topic"""
+        try:
+            keywords_str = json.dumps(new_keywords)
+            self.conn.execute("""
+                UPDATE topics 
+                SET keywords = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE topic_id = ?
+            """, (keywords_str, topic_id))
+            self.conn.commit()
+        except Exception as e:
+            print(f"Error updating keywords: {e}")
+
     def cache_embedding(self, review_id: str, embedding: np.ndarray, 
                        content_hash: str):
         """Cache review embedding for reuse"""

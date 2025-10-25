@@ -129,9 +129,9 @@ class KeywordAgent:
         cluster_text = " ".join(reviews)
         
         # For large text, sample reviews to reduce memory
-        if len(reviews) > 2000:
+        if len(reviews) > 500:
             import random
-            sampled_reviews = random.sample(reviews, 2000)
+            sampled_reviews = random.sample(reviews, 500)
             cluster_text = " ".join(sampled_reviews)
             print(f"Sampled 2000/{len(reviews)} reviews for keyword extraction")
         

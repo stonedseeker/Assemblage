@@ -10,12 +10,12 @@ class DeduplicationAgent:
     """
     
     def __init__(self, 
-                 embedding_threshold: float = 0.85,
-                 merge_threshold: float = 0.82,
-                 weight_embedding: float = 0.40,
-                 weight_keyword: float = 0.30,
-                 weight_cooccur: float = 0.20,
-                 weight_edit: float = 0.10):
+                 embedding_threshold: float = 0.75,
+                 merge_threshold: float = 0.57,
+                 weight_embedding: float = 0.70,
+                 weight_keyword: float = 0.05,
+                 weight_cooccur: float = 0.05,
+                 weight_edit: float = 0.20):
         """
         Args:
             embedding_threshold: Min similarity to consider as merge candidate
@@ -38,61 +38,60 @@ class DeduplicationAgent:
         
         self.merge_history = []
     
-    def find_duplicate_topics(self, topics: List[Dict], 
-                             review_topic_map: Dict[str, int]) -> List[Tuple[int, int, float]]:
-        """
-        Identify topic pairs that should be merged
-        
-        Args:
-            topics: List of topic dicts with embeddings, keywords, etc.
-            review_topic_map: Dict mapping review_id -> topic_id
-            
-        Returns:
-            List of (source_id, target_id, score) tuples to merge
-        """
+    
+    def find_duplicate_topics(self, topics: List[Dict],
+                         review_topic_map: Dict[str, int]) -> List[Tuple[int, int, float]]:
         print(f"\nAnalyzing {len(topics)} topics for duplicates...")
-        
+
         if len(topics) < 2:
             return []
-        
-        # Build topic ID to index mapping
+
         topic_id_to_idx = {t['topic_id']: i for i, t in enumerate(topics)}
-        
-        # Step 1: Find merge candidates using embedding similarity
+
         candidates = self._find_embedding_candidates(topics)
         print(f"Found {len(candidates)} candidate pairs (embedding similarity > {self.embedding_threshold})")
-        
+
         if not candidates:
             return []
-        
-        # Step 2: Score each candidate pair using multi-factor analysis
+
         merge_decisions = []
-        
+
         for idx1, idx2 in candidates:
             topic1 = topics[idx1]
             topic2 = topics[idx2]
-            
-            # Compute multi-factor score
+
             score = self._compute_merge_score(topic1, topic2, review_topic_map)
-            
+
             if score >= self.merge_threshold:
-                # Merge smaller topic into larger one
-                if topic1['review_count'] >= topic2['review_count']:
+                # Safe way to get review_count with fallback
+                count1 = topic1.get('review_count', 0)
+                count2 = topic2.get('review_count', 0)
+                
+                # Merge smaller into larger (or by topic_id if counts equal)
+                if count1 > count2:
                     target_id = topic1['topic_id']
                     source_id = topic2['topic_id']
-                else:
+                elif count2 > count1:
                     target_id = topic2['topic_id']
                     source_id = topic1['topic_id']
-                
+                else:
+                    # Equal counts, merge higher ID into lower ID
+                    if topic1['topic_id'] < topic2['topic_id']:
+                        target_id = topic1['topic_id']
+                        source_id = topic2['topic_id']
+                    else:
+                        target_id = topic2['topic_id']
+                        source_id = topic1['topic_id']
+
                 merge_decisions.append((source_id, target_id, score))
-        
-        # Sort by score (highest first) and remove conflicts
+
         merge_decisions = self._resolve_conflicts(merge_decisions)
-        
+
         print(f"Identified {len(merge_decisions)} topic pairs to merge")
-        
+
         return merge_decisions
     
+
     def _find_embedding_candidates(self, topics: List[Dict]) -> List[Tuple[int, int]]:
         """Find candidate pairs based on embedding similarity"""
         n_topics = len(topics)
@@ -112,11 +111,13 @@ class DeduplicationAgent:
         
         return candidates
     
-    def _compute_merge_score(self, topic1: Dict, topic2: Dict, 
-                            review_topic_map: Dict[str, int]) -> float:
+    
+
+    def _compute_merge_score(self, topic1: Dict, topic2: Dict,
+                             review_topic_map: Dict[str, int]) -> float:
         """
         Compute multi-factor similarity score between two topics
-        
+
         Factors:
         1. Embedding similarity (semantic)
         2. Keyword overlap (lexical)
@@ -125,34 +126,78 @@ class DeduplicationAgent:
         """
         # Factor 1: Embedding similarity
         emb_sim = float(np.dot(topic1['embedding'], topic2['embedding']))
-        
+
         # Factor 2: Keyword overlap (Jaccard similarity)
         kw1 = set(topic1['keywords'])
         kw2 = set(topic2['keywords'])
         kw_sim = len(kw1 & kw2) / len(kw1 | kw2) if (kw1 | kw2) else 0.0
-        
+
         # Factor 3: Co-occurrence in reviews
+        # This will be 0.0 if review_topic_map is empty, which is correct.
         cooccur_sim = self._compute_cooccurrence(
-            topic1['topic_id'], 
-            topic2['topic_id'], 
+            topic1['topic_id'],
+            topic2['topic_id'],
             review_topic_map
         )
-        
+
         # Factor 4: Edit distance between topic names
-        edit_sim = SequenceMatcher(None, 
-                                   topic1['topic_name'].lower(), 
-                                   topic2['topic_name'].lower()).ratio()
+        edit_sim = SequenceMatcher(None,
+                                     topic1['topic_name'].lower(),
+                                     topic2['topic_name'].lower()).ratio()
         
+        # --- START OF DEBUG ---
+        # Check if we are comparing a potential topic vs existing during pre-deduplication
+        is_potential1 = topic1.get('is_potential', False)
+        is_potential2 = topic2.get('is_potential', False)
+        comparing_potential_vs_existing = (is_potential1 != is_potential2)
+
+        if comparing_potential_vs_existing:
+             print(f"\nDEBUG: Comparing Pot:'{topic1['topic_name']}' vs Ex:'{topic2['topic_name']}' (or vice versa)")
+             print(f"  Scores: Emb={emb_sim:.3f}, KW={kw_sim:.3f}, Edit={edit_sim:.3f}")
+        # --- END OF DEBUG ---
+
         # Weighted combination
-        final_score = (
-            self.weights['embedding'] * emb_sim +
-            self.weights['keyword'] * kw_sim +
-            self.weights['cooccur'] * cooccur_sim +
-            self.weights['edit'] * edit_sim
-        )
+        # --- START OF FIX ---
         
+        # Check if the map was empty. If so, re-normalize the score
+        # without the co-occurrence factor.
+        if not review_topic_map:
+            # Map is empty, co-occurrence is impossible.
+            # Re-normalize score based on other weights.
+            base_score = (
+                self.weights['embedding'] * emb_sim +
+                self.weights['keyword'] * kw_sim +
+                self.weights['edit'] * edit_sim
+            )
+            # Total weight of these factors is (1.0 - weight_cooccur)
+            total_other_weights = 1.0 - self.weights['cooccur']
+            
+            if total_other_weights == 0: # Avoid division by zero
+                return base_score 
+            
+            final_score = base_score / total_other_weights
+            
+        else:
+            # Map is NOT empty, use the full formula
+            final_score = (
+                self.weights['embedding'] * emb_sim +
+                self.weights['keyword'] * kw_sim +
+                self.weights['cooccur'] * cooccur_sim +
+                self.weights['edit'] * edit_sim
+            )
+
+        # --- END OF FIX ---
+
+        if comparing_potential_vs_existing:
+            print(f"  Weighted Score (Renormalized: {not review_topic_map}): {final_score:.3f} | Threshold: {self.merge_threshold}")
+            if final_score < self.merge_threshold:
+                print(f"  ---> SCORE TOO LOW - NO MERGE")
+            else:
+                print(f"  ---> SCORE OK - MERGE")
+
         return final_score
-    
+
+
     def _compute_cooccurrence(self, topic_id1: int, topic_id2: int, 
                              review_topic_map: Dict[str, int]) -> float:
         """
